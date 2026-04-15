@@ -1,5 +1,6 @@
-use serde::Serialize;
-use smol::io::AsyncWriteExt;
+use serde::{Serialize, de::DeserializeOwned};
+use smol::io::{AsyncBufReadExt, AsyncWriteExt};
+use smol::stream::{Stream, StreamExt};
 use std::error::Error;
 
 pub type ChatError = Box<dyn Error + Send + Sync + 'static>;
@@ -14,4 +15,16 @@ where
     json.push('\n');
     outbound.write_all(json.as_bytes()).await?;
     Ok(())
+}
+
+pub fn receive_as_json<S, P>(inbound: S) -> impl Stream<Item = ChatResult<P>>
+where
+    S: smol::io::AsyncBufRead + Unpin,
+    P: DeserializeOwned,
+{
+    inbound.lines().map(|line_result| -> ChatResult<P> {
+        let line = line_result?;
+        let parsed = serde_json::from_str::<P>(&line)?;
+        Ok(parsed)
+    })
 }

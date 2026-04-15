@@ -1,13 +1,29 @@
-use async_chat::FromClient;
 use async_chat::utils::{self, ChatResult};
-use smol::{
-    Unblock,
-    io::{AsyncBufReadExt, AsyncWriteExt},
-    stream::StreamExt,
-};
+use async_chat::{FromClient, FromServer};
+
+use smol::future::FutureExt;
+use smol::io::{self, AsyncBufReadExt, AsyncWriteExt};
+use smol::stream::StreamExt;
+use smol::{Unblock, net};
+
 use std::sync::Arc;
 
-async fn send_commands(mut to_server: smol::net::TcpStream) -> ChatResult<()> {
+fn main() -> ChatResult<()> {
+    let address = std::env::args().nth(1).expect("Usage: client ADDRESS:PORT");
+
+    smol::block_on(async {
+        let socket = net::TcpStream::connect(address).await?;
+        socket.set_nodelay(true)?;
+
+        let to_server = send_commands(socket.clone());
+        let from_server = handle_replies(socket);
+
+        from_server.race(to_server).await?;
+        Ok(())
+    })
+}
+
+async fn send_commands(mut to_server: net::TcpStream) -> ChatResult<()> {
     println!(
         "Commnds:\n\
         join GROUP\n\
@@ -16,7 +32,7 @@ async fn send_commands(mut to_server: smol::net::TcpStream) -> ChatResult<()> {
         Control-Z (on Windows) to close the connection"
     );
     let stdin = Unblock::new(std::io::stdin());
-    let mut command_lines = smol::io::BufReader::new(stdin).lines();
+    let mut command_lines = io::BufReader::new(stdin).lines();
     while let Some(command_result) = command_lines.next().await {
         let command = command_result?;
         let request = match parse_command(&command) {
@@ -25,6 +41,23 @@ async fn send_commands(mut to_server: smol::net::TcpStream) -> ChatResult<()> {
         };
         utils::send_as_json(&mut to_server, &request).await?;
         to_server.flush().await?;
+    }
+    Ok(())
+}
+
+async fn handle_replies(from_server: smol::net::TcpStream) -> ChatResult<()> {
+    let buffered = io::BufReader::new(from_server);
+
+    let mut reply_stream = utils::receive_as_json(buffered);
+    while let Some(reply) = reply_stream.next().await {
+        match reply? {
+            FromServer::Message { group_name, message } => {
+                println!("message posted to {}: {}", group_name, message);
+            }
+            FromServer::Error(message) => {
+                println!("error from server: {}", message);
+            }
+        }
     }
     Ok(())
 }
@@ -63,8 +96,4 @@ fn get_next_token(mut input: &str) -> Option<(&str, &str)> {
         Some(space) => Some((&input[0..space], &input[space..])),
         None => Some((input, "")),
     }
-}
-
-fn main() {
-    println!("client file");
 }
