@@ -19,11 +19,8 @@ impl Group {
 
     pub fn join(&self, outbound: Arc<Outbound>) {
         let receiver = self.sender.subscribe();
-        drop(smol::spawn(handle_subscriber(
-            self.name.clone(),
-            outbound,
-            receiver,
-        )));
+        smol::spawn(handle_subscriber(self.name.clone(), outbound, receiver))
+            .detach();
     }
 
     pub fn post(&self, message: Arc<String>) {
@@ -50,7 +47,9 @@ async fn handle_subscriber(
             )),
             Err(RecvError::Closed) => break,
         };
+        println!("{:?}", packet);
         if outbound.send(packet).await.is_err() {
+            println!("outbound sending caused error");
             break;
         }
     }

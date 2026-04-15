@@ -21,9 +21,10 @@ fn main() -> ChatResult<()> {
             let socket = socket_result?;
             let groups = chat_group_table.clone();
 
-            drop(smol::spawn(async {
+            smol::spawn(async {
                 log_error(serve(socket, groups).await);
-            }));
+            })
+            .detach();
         }
         Ok(())
     })
